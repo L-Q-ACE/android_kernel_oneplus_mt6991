@@ -128,19 +128,30 @@ DECLARE_STATIC_KEY_FALSE(movablecore_enabled);
 
 static inline enum zone_type __gfp_zone(gfp_t flags)
 {
-	enum zone_type z;
-	int bit = (__force int) (flags & GFP_ZONEMASK);
+    enum zone_type z;
+    int bit = (__force int) (flags & GFP_ZONEMASK);
 
-	z = (GFP_ZONE_TABLE >> (bit * GFP_ZONES_SHIFT)) &
-					 ((1 << GFP_ZONES_SHIFT) - 1);
-	VM_BUG_ON((GFP_ZONE_BAD >> bit) & 1);
+    z = (GFP_ZONE_TABLE >> (bit * GFP_ZONES_SHIFT)) &
+        ((1 << GFP_ZONES_SHIFT) - 1);
+    VM_BUG_ON((GFP_ZONE_BAD >> bit) & 1);
 
-#if !defined(CONFIG_ARM)
-	if ((flags & __GFP_COMP) &&
-	    (!static_branch_unlikely(&movablecore_enabled) || (flags & __GFP_MOVABLE)))
-		return LAST_VIRT_ZONE;
-#endif
-	return z;
+    /* 联发科逻辑：处理 ZONE_MOVABLE */
+    if (z == ZONE_MOVABLE)
+        return LAST_VIRT_ZONE;
+
+    /* 联发科逻辑：支持 dma-buf 等虚拟区域 */
+    if ((flags & __GFP_COMP) && (flags & __GFP_HIGHMEM) &&
+        !static_branch_unlikely(&movablecore_enabled) && !movable_node_is_enabled())
+        return LAST_VIRT_ZONE;
+
+    /* 上游逻辑：非 ARM 架构的额外检查 */
+    #if !defined(CONFIG_ARM)
+    if ((flags & __GFP_COMP) &&
+        (!static_branch_unlikely(&movablecore_enabled) || (flags & __GFP_MOVABLE)))
+        return LAST_VIRT_ZONE;
+    #endif
+
+    return z;
 }
 
 extern int zone_nomerge_order __read_mostly;
@@ -377,6 +388,9 @@ static inline bool gfp_compaction_allowed(gfp_t gfp_mask)
 }
 
 extern gfp_t vma_thp_gfp_mask(struct vm_area_struct *vma);
+
+int set_reclaim_params(int wmark_scale_factor, int swappiness);
+void get_reclaim_params(int *wmark_scale_factor, int *swappiness);
 
 #ifdef CONFIG_CONTIG_ALLOC
 /* The below functions must be run on a range from a single zone. */
