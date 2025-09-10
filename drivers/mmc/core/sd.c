@@ -26,6 +26,7 @@
 #include "host.h"
 #include "bus.h"
 #include "mmc_ops.h"
+#include "quirks.h"
 #include "sd.h"
 #include "sd_ops.h"
 #ifdef CONFIG_MMC_PASSWORDS
@@ -1145,7 +1146,7 @@ static int sd_parse_ext_reg_power(struct mmc_card *card, u8 fno, u8 page,
 	card->ext_power.rev = reg_buf[0] & 0xf;
 
 	/* Power Off Notification support at bit 4. */
-	if (reg_buf[1] & BIT(4))
+	if ((reg_buf[1] & BIT(4)) && !mmc_card_broken_sd_poweroff_notify(card))
 		card->ext_power.feature_support |= SD_EXT_POWER_OFF_NOTIFY;
 
 	/* Power Sustenance support at bit 5. */
@@ -1559,38 +1560,10 @@ retry:
 		if (err)
 			goto free_card;
 	}
-#ifdef CONFIG_MMC_PASSWORDS
-	if (status & R1_CARD_IS_LOCKED) {
-		if (sdlock->auto_unlock) {
-			if (sdlock->unlock_pwd[0] > 0) {
-				/* unlock sd card */
-				err = mmc_lock_unlock_by_buf(card, sdlock->unlock_pwd+1, (int)sdlock->unlock_pwd[0], MMC_LOCK_MODE_UNLOCK);
-				if (err) {
-					printk("[SDLOCK] %s unlock failed \n", __func__);
-				}
-				else {
-					if (!mmc_card_locked(card)) {
-						sdlock->auto_unlock = false;
-						printk("[SDLOCK] %s unlock success and sdcard status is unlocked.\n", __func__);
-					}
-				}
-				/* Check if card is locked */
-				err = mmc_send_status(card, &status);
-				if (err) {
-					printk("[SDLOCK] %s resume sd card exception /n", __func__);
-					goto free_card;
-				}
-			}
-			else {
-				printk("[SDLOCK] %s unlock password is null\n", __func__);
-			}
-		}
 
-		if (status & R1_CARD_IS_LOCKED) {
-			goto done;
-		}
-	}
-#endif
+	/* Apply quirks prior to card setup */
+	mmc_fixup_device(card, mmc_sd_fixups);
+
 	err = mmc_sd_setup_card(host, card, oldcard != NULL);
 	if (err)
 		goto free_card;
@@ -1692,7 +1665,7 @@ cont:
 		err = -EINVAL;
 		goto free_card;
 	}
-done:
+
 	host->card = card;
 	return 0;
 
